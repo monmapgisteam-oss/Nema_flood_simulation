@@ -1,0 +1,9 @@
+# Түүхий CRF өгөгдөл (~14.5 GB) — вэбэд ХЭРЭГГҮЙ, зөвхөн data/*.bin л хэрэгтэй
+crf/
+
+# Node
+tools/node_modules/
+
+# Систем
+Thumbs.db
+.DS_Store

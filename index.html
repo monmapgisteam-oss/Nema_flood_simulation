@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Монголын салхи — цаг хугацааны timeline (Open-Meteo)</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet-velocity@2.1.4/dist/leaflet-velocity.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/leaflet-velocity@2.1.4/dist/leaflet-velocity.min.js"></script>
+
+  <style>
+    html, body, #map { margin: 0; padding: 0; height: 100%; width: 100%;
+      background: #05080c; font-family: "Segoe UI", sans-serif; }
+
+    #title {
+      position: absolute; top: 14px; left: 14px; z-index: 1000;
+      background: rgba(20,28,38,.85); backdrop-filter: blur(6px);
+      color: #e8eef4; padding: 10px 16px; border-radius: 10px;
+      box-shadow: 0 4px 18px rgba(0,0,0,.45);
+    }
+    #title b { font-size: 16px; } #title span { font-size: 12px; opacity: .7; }
+
+    .legend {
+      /* timeline-тэй ижил background */
+      background: linear-gradient(0deg, rgba(8,12,18,.92), rgba(8,12,18,.55));
+      backdrop-filter: blur(8px);
+      box-shadow: 0 4px 18px rgba(0,0,0,.4);
+      color: #dfe7ef; padding: 10px 12px; border-radius: 10px; line-height: 1.4;
+      /* timeline дэлгэгдсэн үед түүний дээр гарч харагдана */
+      margin-bottom: 96px !important; transition: margin-bottom .3s ease;
+    }
+    /* timeline хураасан үед доош (анхдагч байр) буцна */
+    .legend.low { margin-bottom: 10px !important; }
+    .legend .lbl { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+    .legend .bar { height: 12px; width: 170px; border-radius: 6px;
+      background: linear-gradient(90deg,#2892c7,#3aa3c0,#57b6a6,#7cc88c,#a9d66e,#d8e64f,#f0e632,#fff200); }
+    .legend .scale { display: flex; justify-content: space-between; font-size: 11px; opacity: .8; margin-top: 3px; }
+
+    /* Масштабын харьцаа (1 : N) */
+    .ratioScale {
+      background: none; box-shadow: none; backdrop-filter: none;
+      color: #fff; padding: 6px 4px;
+      font-size: 13px; font-weight: 600; letter-spacing: .3px;
+      text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.8);
+    }
+
+    .leaflet-control.velocity-control {
+      background: rgba(20,28,38,.9) !important; color: #dde6ef !important;
+      border-radius: 8px; padding: 4px 10px; font-size: 12px;
+    }
+    .leaflet-control-attribution { background: rgba(0,0,0,.4) !important; color:#9fb0c0; }
+    .leaflet-control-attribution a { color:#7fd1ff; }
+
+    /* ===== Timeline (Windy маяг) ===== */
+    #timeline {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 1000;
+      display: flex; align-items: stretch; gap: 14px;
+      padding: 10px 18px 12px;
+      background: linear-gradient(0deg, rgba(8,12,18,.92), rgba(8,12,18,.55));
+      backdrop-filter: blur(8px); color: #dfe7ef;
+      box-shadow: 0 -6px 24px rgba(0,0,0,.4);
+      transition: transform .3s ease;
+    }
+    #timeline.collapsed { transform: translateY(100%); }
+
+    /* Хураах/дэлгэх бариул (timeline-ийн дээд ирмэг дээр) */
+    #tlHandle {
+      position: absolute; top: -26px; right: 16px;
+      width: 48px; height: 26px; border: none; cursor: pointer;
+      border-radius: 9px 9px 0 0; background: rgba(8,12,18,.92);
+      color: #cdd8e3; font-size: 14px; line-height: 1;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 -4px 12px rgba(0,0,0,.3);
+    }
+    #tlHandle:hover { color: #fff; background: rgba(20,28,38,.96); }
+    .tl-btn {
+      flex: 0 0 auto; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 2px; min-width: 52px;
+      background: none; border: none; cursor: pointer; color: #c9d4df;
+      font-size: 18px; padding: 4px 6px; border-radius: 8px;
+    }
+    .tl-btn small { font-size: 10px; opacity: .65; }
+    .tl-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+    .tl-btn:disabled { opacity: .35; cursor: default; }
+    #playBtn .ic { font-size: 20px; }
+
+    /* Огнооны pill */
+    #dateBox { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; }
+    #datePill {
+      position: relative; background: #fff; color: #2563eb; font-weight: 700;
+      border: none; border-radius: 999px; padding: 9px 18px; cursor: pointer;
+      font-size: 14px; display: flex; align-items: center; gap: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,.35);
+    }
+    #datePill .caret { font-size: 11px; color: #2563eb; }
+    #datePicker { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+    #dateBox small { font-size: 10px; opacity: .6; margin-top: 4px; }
+
+    /* Цагийн зураас */
+    #track {
+      position: relative; flex: 1; min-width: 200px; height: 56px;
+      margin-top: 2px; cursor: pointer; user-select: none; touch-action: none;
+    }
+    #trackLine { position: absolute; left: 0; right: 0; top: 34px; height: 4px;
+      background: rgba(255,255,255,.15); border-radius: 3px; }
+    #trackFill { position: absolute; left: 0; top: 34px; height: 4px;
+      background: linear-gradient(90deg,#4cc9f0,#4895ef); border-radius: 3px; width: 0; }
+    .tick { position: absolute; top: 30px; transform: translateX(-50%);
+      font-size: 11px; color: #9fb0c0; }
+    .tick i { display: block; width: 1px; height: 8px; background: rgba(255,255,255,.25);
+      margin: 0 auto 4px; }
+    .tick span { white-space: nowrap; }
+    #thumb {
+      position: absolute; top: 36px; transform: translate(-50%,-50%);
+      width: 16px; height: 16px; border-radius: 50%; background: #fff;
+      box-shadow: 0 0 0 3px rgba(72,149,239,.5); pointer-events: none;
+    }
+    #thumbLabel {
+      position: absolute; top: 2px; transform: translateX(-50%);
+      background: #fff; color: #1f2937; font-weight: 700; font-size: 12px;
+      padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+      box-shadow: 0 2px 8px rgba(0,0,0,.35); pointer-events: none;
+    }
+
+    /* Хулганыг дагах салхины хурдны шошго */
+    #windTip {
+      position: fixed; z-index: 1200; pointer-events: none; display: none;
+      background: rgba(236,245,252,.96); color: #14202c; font-weight: 700;
+      font-size: 13px; padding: 4px 11px; border-radius: 999px;
+      box-shadow: 0 2px 10px rgba(0,0,0,.45); white-space: nowrap;
+      transform: translate(14px, 14px);
+    }
+    #windTip small { font-weight: 600; opacity: .65; margin-left: 4px; }
+
+    #status {
+      position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%);
+      z-index: 1000; color: #cdd8e3; font-size: 13px;
+      background: rgba(20,28,38,.88); padding: 8px 16px; border-radius: 9px;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="map"></div>
+
+  <div id="status">Цаг тутмын салхи татаж байна…</div>
+  <div id="windTip"></div>
+
+  <!-- Timeline -->
+  <div id="timeline">
+    <button id="tlHandle" title="Хураах / Дэлгэх">▾</button>
+    <button class="tl-btn" id="prevDay" title="Өмнөх өдөр">⏮<small>Өмнөх</small></button>
+    <button class="tl-btn" id="playBtn" title="Тоглуулах"><span class="ic">▶</span><small>Тоглуулах</small></button>
+
+    <div id="dateBox">
+      <div id="datePill" role="button" tabindex="0">
+        <span id="datePillText">Өнөөдөр</span><span class="caret">▼</span>
+        <input type="date" id="datePicker" />
+      </div>
+      <small>Огноо солих</small>
+    </div>
+
+    <div id="track">
+      <div id="trackLine"></div>
+      <div id="trackFill"></div>
+      <div id="ticks"></div>
+      <div id="thumbLabel">—</div>
+      <div id="thumb"></div>
+    </div>
+
+    <button class="tl-btn" id="nextDay" title="Дараах өдөр">⏭<small>Дараах</small></button>
+  </div>
+
+  <script>
+    // Анхдагч: Монголын төв, масштаб ~1:6 300 000 (zoom 6)
+    const DEFAULT_VIEW = { lat: 46.8, lng: 103.5, zoom: 6 };
+
+    // Refresh хийсэн ч сүүлийн харагдацыг хадгалж сэргээнэ
+    function loadView() {
+      try {
+        const s = JSON.parse(localStorage.getItem("windView"));
+        if (s && isFinite(s.lat) && isFinite(s.lng) && isFinite(s.zoom)) return s;
+      } catch (e) {}
+      return DEFAULT_VIEW;
+    }
+    const v0 = loadView();
+
+    const map = L.map("map", { center: [v0.lat, v0.lng], zoom: v0.zoom, zoomControl: true });
+
+    map.on("moveend zoomend", function () {
+      const c = map.getCenter();
+      try {
+        localStorage.setItem("windView", JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() }));
+      } catch (e) {}
+    });
+
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      { maxZoom: 19, attribution: 'Imagery &copy; Esri | Wind: Open-Meteo' }).addTo(map);
+
+    map.createPane("labels");
+    map.getPane("labels").style.zIndex = 650;
+    map.getPane("labels").style.pointerEvents = "none";
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+      { maxZoom: 19, pane: "labels" }).addTo(map);
+
+    const legend = L.control({ position: "bottomleft" });
+    legend.onAdd = function () {
+      const div = L.DomUtil.create("div", "legend");
+      div.innerHTML = '<div class="lbl">Салхины хурд (m/s)</div><div class="bar"></div>' +
+        '<div class="scale"><span>0</span><span>5</span><span>10</span><span>15</span><span>20+</span></div>';
+      return div;
+    };
+    legend.addTo(map);
+
+    // ===== Масштабын харьцаа (1 : N) =====
+    const ratioCtrl = L.control({ position: "topright" });
+    ratioCtrl.onAdd = function () {
+      const div = L.DomUtil.create("div", "ratioScale");
+      div.id = "ratioScale";
+      div.textContent = "1 : —";
+      return div;
+    };
+    ratioCtrl.addTo(map);
+
+    function updateRatioScale() {
+      const lat = map.getCenter().lat;
+      // Web Mercator: нэг пикселд ногдох метр
+      const mpp = 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, map.getZoom());
+      const screenMpp = 0.0254 / 96; // 96 DPI: нэг CSS пикселийн физик хэмжээ (м)
+      let denom = mpp / screenMpp;
+      // 2 чухал оронд бөөрөнхийлнө (жш 1:9 000 000)
+      const mag = Math.pow(10, Math.floor(Math.log10(denom)) - 1);
+      denom = Math.round(denom / mag) * mag;
+      const el = document.getElementById("ratioScale");
+      if (el) el.textContent = "1 : " + Math.round(denom).toLocaleString("en-US").replace(/,/g, " ");
+    }
+    map.on("zoomend moveend", updateRatioScale);
+    updateRatioScale();
+
+    const statusEl = document.getElementById("status");
+
+    // ===== Тор =====
+    const LON_MIN = 86, LON_MAX = 121, LAT_MIN = 40, LAT_MAX = 53, STEP = 2.0;
+    const lats = [], lons = [];
+    for (let la = LAT_MAX; la >= LAT_MIN - 1e-9; la -= STEP) lats.push(+la.toFixed(3));
+    for (let lo = LON_MIN; lo <= LON_MAX + 1e-9; lo += STEP) lons.push(+lo.toFixed(3));
+    const ny = lats.length, nx = lons.length;
+    const ptLat = [], ptLon = [];
+    for (const la of lats) for (const lo of lons) { ptLat.push(la); ptLon.push(lo); }
+
+    const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    function pad(n) { return String(n).padStart(2, "0"); }
+    function ymd(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+    function fmtHour(h) { const ap = h < 12 ? "AM" : "PM"; let hh = h % 12; if (hh === 0) hh = 12; return hh + " " + ap; }
+
+    // ===== Open-Meteo: нэг өдрийн цаг тутмын салхи татах =====
+    async function fetchDay(dateStr) {
+      const N = ptLat.length, B = 300, out = new Array(N);
+      for (let s = 0; s < N; s += B) {
+        const la = ptLat.slice(s, s + B).join(",");
+        const lo = ptLon.slice(s, s + B).join(",");
+        const url = "https://api.open-meteo.com/v1/forecast?latitude=" + la + "&longitude=" + lo +
+          "&hourly=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=auto" +
+          "&start_date=" + dateStr + "&end_date=" + dateStr;
+        // Нэг богино дахин оролдлого; 429 (цагийн квот) бол хурдан унаж жишээ рүү шилжинэ
+        let j = null;
+        for (let a = 0; a < 2; a++) {
+          const r = await fetch(url);
+          if (r.ok) { j = await r.json(); break; }
+          if (r.status === 429 && a === 0) { await sleep(1200); continue; }
+          throw new Error("HTTP " + r.status);
+        }
+        if (!j) throw new Error("429 (хязгаар)");
+        const arr = Array.isArray(j) ? j : [j];
+        for (let k = 0; k < arr.length; k++) out[s + k] = arr[k];
+      }
+      return out;
+    }
+
+    // ===== Кэш: татсан өдрийн өгөгдлийг localStorage-д хадгална =====
+    // → refresh хийхэд API руу дахин хүсэлт явуулахгүй (429-ээс сэргийлнэ)
+    const CACHE_TTL = 2 * 3600 * 1000; // 2 цаг
+    async function getDayData(dateStr) {
+      const key = "windCache:" + dateStr;
+      let cached = null;
+      try { const raw = localStorage.getItem(key); if (raw) cached = JSON.parse(raw); } catch (e) {}
+
+      // Шинэхэн кэш байвал API дуудахгүй
+      if (cached && cached.locs && cached.ts && (Date.now() - cached.ts < CACHE_TTL)) {
+        return cached.locs;
+      }
+      try {
+        const locs = await fetchDay(dateStr);
+        try { localStorage.setItem(key, JSON.stringify({ ts: Date.now(), locs: locs })); } catch (e) {}
+        return locs;
+      } catch (err) {
+        // 429 ч гэсэн хуучирсан кэш байвал түүнийг ашиглаж унахгүй
+        if (cached && cached.locs) {
+          statusEl.textContent = "Шинэ өгөгдөл авч чадсангүй — хадгалсан өгөгдөл ашиглав";
+          return cached.locs;
+        }
+        throw err;
+      }
+    }
+
+    function buildVelocityData(uData, vData) {
+      const base = { parameterUnit: "m.s-1", parameterCategory: 2, nx: nx, ny: ny,
+        lo1: LON_MIN, la1: LAT_MAX, dx: STEP, dy: STEP, refTime: "now", forecastTime: 0 };
+      return [
+        { header: Object.assign({}, base, { parameterNumber: 2, parameterNumberName: "U-component_of_wind" }), data: uData },
+        { header: Object.assign({}, base, { parameterNumber: 3, parameterNumberName: "V-component_of_wind" }), data: vData }
+      ];
+    }
+
+    // Цаг бүрийн frame (u/v) угсрах
+    function buildFrames(locs) {
+      const N = ptLat.length;
+      const times = (locs[0] && locs[0].hourly && locs[0].hourly.time) || [];
+      const H = times.length, frames = [];
+      for (let h = 0; h < H; h++) {
+        const u = new Array(N), v = new Array(N);
+        for (let i = 0; i < N; i++) {
+          const hh = locs[i] && locs[i].hourly;
+          const sp = (hh && hh.wind_speed_10m[h]) || 0;
+          const dr = (((hh && hh.wind_direction_10m[h]) || 0) * Math.PI) / 180;
+          u[i] = -sp * Math.sin(dr);
+          v[i] = -sp * Math.cos(dr);
+        }
+        frames.push({ data: buildVelocityData(u, v), time: times[h] });
+      }
+      return frames;
+    }
+
+    // ===== Velocity давхарга =====
+    let velocityLayer = null;
+    let currentU = null, currentV = null;
+
+    // Тор дээрх u/v-г хулганы байрлал руу bilinear интерполяци хийж хурд олох
+    function windSpeedAt(lat, lon) {
+      if (!currentU || lon < LON_MIN || lon > LON_MAX || lat < LAT_MIN || lat > LAT_MAX) return null;
+      const fx = (lon - LON_MIN) / STEP, fy = (LAT_MAX - lat) / STEP;
+      const x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const x1 = Math.min(x0 + 1, nx - 1), y1 = Math.min(y0 + 1, ny - 1);
+      if (x0 < 0 || y0 < 0 || x0 >= nx || y0 >= ny) return null;
+      const tx = fx - x0, ty = fy - y0;
+      function bilin(arr) {
+        const a = arr[y0 * nx + x0], b = arr[y0 * nx + x1];
+        const c = arr[y1 * nx + x0], d = arr[y1 * nx + x1];
+        const top = a + (b - a) * tx, bot = c + (d - c) * tx;
+        return top + (bot - top) * ty;
+      }
+      const u = bilin(currentU), v = bilin(currentV);
+      return Math.sqrt(u * u + v * v);
+    }
+
+    const windTip = document.getElementById("windTip");
+    map.on("mousemove", function (e) {
+      const sp = windSpeedAt(e.latlng.lat, e.latlng.lng);
+      if (sp == null) { windTip.style.display = "none"; return; }
+      windTip.style.display = "block";
+      windTip.style.left = e.originalEvent.clientX + "px";
+      windTip.style.top = e.originalEvent.clientY + "px";
+      windTip.innerHTML = sp.toFixed(1) + " <small>m/s</small>";
+    });
+    map.on("mouseout", function () { windTip.style.display = "none"; });
+    function showFrame(h) {
+      if (!frames.length) return;
+      currentHour = Math.max(0, Math.min(frames.length - 1, h));
+      const fd = frames[currentHour].data;
+      currentU = fd[0].data; currentV = fd[1].data; // хулганы tooltip-д ашиглана
+      if (velocityLayer && typeof velocityLayer.setData === "function") {
+        velocityLayer.setData(fd);
+      } else {
+        if (velocityLayer) map.removeLayer(velocityLayer);
+        velocityLayer = L.velocityLayer({
+          displayValues: false,
+          data: fd, maxVelocity: 18, velocityScale: 0.012, particleAge: 90,
+          lineWidth: 1.5, particleMultiplier: 1 / 280,
+          colorScale: ["#2892c7","#3aa3c0","#57b6a6","#7cc88c","#a9d66e","#d8e64f","#f0e632","#fff200"]
+        });
+        velocityLayer.addTo(map);
+      }
+      updateThumb();
+    }
+
+    // ===== Timeline UI =====
+    let frames = [];
+    let currentHour = 0;
+    let playing = false, timer = null;
+    let selectedDate = ymd(new Date());
+
+    const track = document.getElementById("track");
+    const trackFill = document.getElementById("trackFill");
+    const ticksEl = document.getElementById("ticks");
+    const thumb = document.getElementById("thumb");
+    const thumbLabel = document.getElementById("thumbLabel");
+    const playBtn = document.getElementById("playBtn");
+    const datePicker = document.getElementById("datePicker");
+    const datePillText = document.getElementById("datePillText");
+
+    function buildTicks() {
+      ticksEl.innerHTML = "";
+      for (let h = 0; h <= 23; h += 3) {
+        const t = document.createElement("div");
+        t.className = "tick";
+        t.style.left = (h / 23 * 100) + "%";
+        t.innerHTML = '<i></i><span>' + fmtHour(h) + "</span>";
+        ticksEl.appendChild(t);
+      }
+    }
+
+    function updateThumb() {
+      const p = frames.length > 1 ? currentHour / (frames.length - 1) : 0;
+      thumb.style.left = (p * 100) + "%";
+      thumbLabel.style.left = (p * 100) + "%";
+      trackFill.style.width = (p * 100) + "%";
+      const t = frames[currentHour] && frames[currentHour].time;
+      const hr = t ? parseInt(t.split("T")[1], 10) : currentHour;
+      thumbLabel.textContent = fmtHour(hr);
+    }
+
+    function hourFromClientX(x) {
+      const r = track.getBoundingClientRect();
+      let p = (x - r.left) / r.width;
+      p = Math.max(0, Math.min(1, p));
+      return Math.round(p * (frames.length - 1 || 23));
+    }
+
+    let dragging = false;
+    track.addEventListener("pointerdown", function (e) {
+      if (!frames.length) return;
+      dragging = true; track.setPointerCapture(e.pointerId);
+      pause(); showFrame(hourFromClientX(e.clientX));
+    });
+    track.addEventListener("pointermove", function (e) {
+      if (dragging) showFrame(hourFromClientX(e.clientX));
+    });
+    track.addEventListener("pointerup", function () { dragging = false; });
+
+    function play() {
+      if (!frames.length) return;
+      playing = true; playBtn.querySelector(".ic").textContent = "⏸";
+      timer = setInterval(function () { showFrame((currentHour + 1) % frames.length); }, 700);
+    }
+    function pause() {
+      playing = false; playBtn.querySelector(".ic").textContent = "▶";
+      if (timer) { clearInterval(timer); timer = null; }
+    }
+    playBtn.addEventListener("click", function () { playing ? pause() : play(); });
+
+    function updateDateLabel() {
+      const today = ymd(new Date());
+      datePicker.value = selectedDate;
+      datePillText.textContent = (selectedDate === today ? "Өнөөдөр, " : "") + selectedDate.replace(/-/g, "/");
+    }
+
+    // Боломжит огнооны хязгаар (Open-Meteo: ~3 сар хойш, 15 хоног урагш)
+    function setDateRange() {
+      const now = new Date();
+      const min = new Date(now); min.setDate(min.getDate() - 90);
+      const max = new Date(now); max.setDate(max.getDate() + 15);
+      datePicker.min = ymd(min); datePicker.max = ymd(max);
+      return { min: datePicker.min, max: datePicker.max };
+    }
+    const dateRange = setDateRange();
+
+    function shiftDay(delta) {
+      const d = new Date(selectedDate + "T00:00:00");
+      d.setDate(d.getDate() + delta);
+      const next = ymd(d);
+      if (next < dateRange.min || next > dateRange.max) return; // хязгаараас гарахгүй
+      selectedDate = next;
+      loadDate();
+    }
+    document.getElementById("prevDay").addEventListener("click", function () { shiftDay(-1); });
+    document.getElementById("nextDay").addEventListener("click", function () { shiftDay(1); });
+    datePicker.addEventListener("change", function () { selectedDate = datePicker.value; loadDate(); });
+
+    // Pill дээр дарахад календарь нээх
+    const datePill = document.getElementById("datePill");
+    function openDatePicker() {
+      try { datePicker.showPicker(); }
+      catch (e) { datePicker.style.pointerEvents = "auto"; datePicker.focus(); datePicker.click(); }
+    }
+    datePill.addEventListener("click", openDatePicker);
+    datePill.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDatePicker(); }
+    });
+
+    // ===== Нөөц: API шаардахгүй дэлхийн GFS жишээ файл (квот дүүрэх үед) =====
+    // Дэлхийн торыг бидний Монголын торын цэгүүд рүү дээж авч хувиргана
+    async function loadStaticFallback() {
+      const r = await fetch("https://cdn.jsdelivr.net/gh/danwild/leaflet-velocity@master/demo/wind-global.json");
+      if (!r.ok) throw new Error("static HTTP " + r.status);
+      const g = await r.json();
+      const gu = g[0].data, gv = g[1].data, gh = g[0].header;
+      function sample(arr, lat, lon) {
+        let col = Math.round((lon - gh.lo1) / gh.dx); col = ((col % gh.nx) + gh.nx) % gh.nx;
+        let row = Math.round((gh.la1 - lat) / gh.dy); row = Math.max(0, Math.min(gh.ny - 1, row));
+        return arr[row * gh.nx + col];
+      }
+      const N = ptLat.length, u = new Array(N), v = new Array(N);
+      for (let i = 0; i < N; i++) { u[i] = sample(gu, ptLat[i], ptLon[i]); v[i] = sample(gv, ptLat[i], ptLon[i]); }
+      return { u: u, v: v };
+    }
+
+    async function loadDate() {
+      pause();
+      updateDateLabel();
+      statusEl.style.opacity = "1"; statusEl.style.color = "#cdd8e3";
+      statusEl.textContent = selectedDate.replace(/-/g, "/") + " — цаг тутмын салхи татаж байна…";
+      let startH = 12;
+      if (selectedDate === ymd(new Date())) startH = Math.min(23, new Date().getHours());
+      try {
+        const locs = await getDayData(selectedDate);
+        frames = buildFrames(locs);
+        showFrame(startH);
+        statusEl.textContent = "Цагийг чирэх эсвэл ▶ дарж тоглуул · хулганаар хурд харагдана";
+        setTimeout(function () { statusEl.style.opacity = "0.55"; }, 4500);
+      } catch (err) {
+        // Амьд + кэш аль аль нь бүтсэнгүй (жш цагийн квот 429) → жишээ өгөгдөл харуулна
+        try {
+          const fb = await loadStaticFallback();
+          const fd = buildVelocityData(fb.u, fb.v);
+          frames = [];
+          for (let h = 0; h < 24; h++) frames.push({ data: fd, time: selectedDate + "T" + pad(h) + ":00" });
+          showFrame(startH);
+          statusEl.textContent = "Амьд квот дүүрсэн тул жишээ салхи харуулав — дараа цагт амьд болно";
+          statusEl.style.color = "#ffd479";
+          setTimeout(function () { statusEl.style.opacity = "0.6"; }, 5000);
+        } catch (e2) {
+          statusEl.textContent = "Татаж чадсангүй: " + err.message;
+          statusEl.style.color = "#ff8a8a";
+        }
+      }
+    }
+
+    // Timeline хураах / дэлгэх
+    const tlHandle = document.getElementById("tlHandle");
+    const timelineEl = document.getElementById("timeline");
+    tlHandle.addEventListener("click", function () {
+      const collapsed = timelineEl.classList.toggle("collapsed");
+      tlHandle.textContent = collapsed ? "▴" : "▾";
+      tlHandle.title = collapsed ? "Дэлгэх" : "Хураах";
+      // Легенд: timeline хураасан бол доош, дэлгэсэн бол түүний дээр
+      const legendEl = document.querySelector(".legend");
+      if (legendEl) legendEl.classList.toggle("low", collapsed);
+    });
+
+    buildTicks();
+    loadDate();
+  </script>
+</body>
+</html>
